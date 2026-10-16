@@ -1,5 +1,7 @@
 # Release Notes
 
+## v1.4.3
+Neteja interna de la connexió bancària: cada grup fa servir només la seva aplicació d'Enable Banking.
 ## v1.4.2
 Corregit: en tornar del banc l'app ja no es queda en blanc.
 Una reconnexió bancària sense acabar ja no amaga la connexió.
@@ -180,6 +182,7 @@ Pressupost: Millores amb les categories i els mesos fiscals.
 Configuració automàtica amb GitHub Actions!
 ## v1.0.1
 Primer desplegament de l'aplicació.
+
 
 
 
