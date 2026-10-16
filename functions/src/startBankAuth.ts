@@ -45,9 +45,6 @@ export function consentSecondsFor(maximumSeconds: number): number {
     : Math.floor(maximumSeconds * 0.9);
 }
 
-/** Banc de les connexions anteriors al multi banc (no tenien aspspName). */
-const LEGACY_ASPSP = { name: "CaixaBank", country: "ES" };
-
 /**
  * Inicia l'autorització AIS amb l'aplicació d'Enable Banking DEL GRUP.
  *
@@ -105,17 +102,22 @@ export const startBankAuth = onCall(
       if (!existing.exists) {
         throw new HttpsError("not-found", "Connexió bancària no trobada.");
       }
-      const existingGroupId = existing.get("groupId") as string | undefined;
-      const isLegacyDoc = !existingGroupId && connectionId === aspspSlug(LEGACY_ASPSP.name);
-      if (existingGroupId !== groupId && !isLegacyDoc) {
+      if (existing.get("groupId") !== groupId) {
         throw new HttpsError(
           "permission-denied",
           "Aquesta connexió bancària no pertany al grup actiu."
         );
       }
+      const name = existing.get("aspspName") as string | undefined;
+      if (!name) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Aquesta connexió no té el banc desat. Afegeix-la de nou amb «Afegeix una connexió»."
+        );
+      }
       target = {
-        name: (existing.get("aspspName") as string | undefined) ?? LEGACY_ASPSP.name,
-        country: (existing.get("aspspCountry") as string | undefined) ?? LEGACY_ASPSP.country,
+        name,
+        country: (existing.get("aspspCountry") as string | undefined) ?? "ES",
       };
     }
     assertValidConnectionId(connectionId);
@@ -220,7 +222,6 @@ export const startBankAuth = onCall(
       uid,
       groupId,
       app: shortAppId(creds.appId),
-      source: creds.source,
       env: creds.env,
       aspsp: aspsp.name,
       validUntil,

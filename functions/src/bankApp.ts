@@ -10,13 +10,11 @@ import { logger } from "firebase-functions/v2";
 import { HttpsError } from "firebase-functions/v2/https";
 
 import {
-  BANK_ALLOWED_GROUP_IDS,
   BANK_APP_MASTER_KEYRING,
   EB_API_BASE_URL,
   PRODUCTION_CALLBACK_URL,
   aspspCacheDoc,
   bankAppDoc,
-  resolveEbCredentials,
 } from "./config.js";
 import {
   EncryptedSecret,
@@ -25,7 +23,7 @@ import {
   parseKeyring,
 } from "./bankAppCrypto.js";
 import { buildEnableBankingJwt, enableBankingFetch } from "./enableBanking.js";
-import { currentBankGroupId, parseAllowedGroupIds } from "./bankConnections.js";
+import { currentBankGroupId } from "./bankConnections.js";
 
 /** Motius (`details.reason`) que l'app fa servir per decidir què mostra. */
 export const NO_BANK_APP = "no-bank-app";
@@ -50,16 +48,12 @@ export interface EbAppCredentials {
   pem: string;
   env: EbEnv;
   baseUrl: string;
-  /** "group": aplicació pròpia del grup; "legacy": l'aplicació global (transició). */
-  source: "group" | "legacy";
 }
 
 /** Resultat del control d'accés de les Functions bancàries. */
 export interface BankAccess {
   groupId: string;
-  app: StoredBankApp | null;
-  /** Grup de BANK_ALLOWED_GROUP_IDS sense aplicació pròpia: fa servir la global. */
-  legacy: boolean;
+  app: StoredBankApp;
 }
 
 // ---------------------------------------------------------------------------
@@ -74,27 +68,11 @@ export async function loadGroupBankApp(
   return snap.exists ? (snap.data() as StoredBankApp) : null;
 }
 
-/** TRANSICIÓ: grups que encara poden fer servir l'aplicació global. */
-export function isLegacyGroup(groupId: string): boolean {
-  return parseAllowedGroupIds(BANK_ALLOWED_GROUP_IDS.value()).has(groupId);
-}
-
-/**
- * App id de l'aplicació global (transició), o null si els seus secrets ja no
- * hi són. Serveix per reconèixer les connexions antigues, que no tenen appId.
- */
-export function legacyAppIdOrNull(): string | null {
-  try {
-    return resolveEbCredentials().appId.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Porta d'entrada de TOTES les Functions bancàries (abans de qualsevol crida a
  * Enable Banking): l'usuari ha de ser de debò membre del seu grup actiu, i el
- * grup ha de tenir aplicació pròpia o ser de la llista de transició.
+ * grup ha de tenir la seva aplicació d'Enable Banking. No hi ha cap aplicació
+ * de reserva: sense aplicació pròpia, no hi ha connexió bancària.
  */
 export async function requireBankAccess(
   db: Firestore,
@@ -102,8 +80,7 @@ export async function requireBankAccess(
 ): Promise<BankAccess> {
   const groupId = await currentBankGroupId(db, uid);
   const app = await loadGroupBankApp(db, groupId);
-  if (app) return { groupId, app, legacy: false };
-  if (isLegacyGroup(groupId)) return { groupId, app: null, legacy: true };
+  if (app) return { groupId, app };
   throw new HttpsError(
     "failed-precondition",
     "El teu grup encara no té configurada la connexió bancària.",
@@ -113,23 +90,12 @@ export async function requireBankAccess(
 
 /** Desxifra (en memòria) les credencials del grup. */
 export function credentialsFor(access: BankAccess): EbAppCredentials {
-  if (access.app) {
-    const keyring = parseKeyring(BANK_APP_MASTER_KEYRING.value());
-    return {
-      appId: access.app.appId,
-      pem: decryptSecret(access.app.encryptedKey, access.groupId, keyring),
-      env: access.app.env,
-      baseUrl: EB_API_BASE_URL,
-      source: "group",
-    };
-  }
-  const legacy = resolveEbCredentials();
+  const keyring = parseKeyring(BANK_APP_MASTER_KEYRING.value());
   return {
-    appId: legacy.appId,
-    pem: legacy.pem,
-    env: legacy.env,
-    baseUrl: legacy.baseUrl,
-    source: "legacy",
+    appId: access.app.appId,
+    pem: decryptSecret(access.app.encryptedKey, access.groupId, keyring),
+    env: access.app.env,
+    baseUrl: EB_API_BASE_URL,
   };
 }
 
@@ -308,22 +274,36 @@ export function wasEverConnected(conn: DocumentData): boolean {
   return !!conn.sessionId || !!conn.connectedAt || (accounts?.length ?? 0) > 0;
 }
 
+/** Antiguitat a partir de la qual un intent de SCA abandonat s'esborra. */
+export const ABANDONED_ATTEMPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Aplicació amb què es va crear la connexió. Les anteriors a la fase 1 no
- * tenen appId: es van crear amb l'aplicació global.
+ * Esborra els intents de SCA abandonats de més de 24 h (mai connectats: no
+ * tenen sessió, comptes ni configuració) i retorna la resta de documents.
+ * Un intent recent es conserva: l'usuari pot estar autenticant-se al banc.
  */
-export function connectionAppId(
-  conn: DocumentData,
-  legacyAppId: string | null
-): string | null {
-  return (conn.appId as string | undefined) ?? legacyAppId;
+export async function pruneAbandonedAttempts(
+  docs: QueryDocumentSnapshot<DocumentData>[],
+  now: number = Date.now()
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  const kept: QueryDocumentSnapshot<DocumentData>[] = [];
+  for (const doc of docs) {
+    const abandoned =
+      !wasEverConnected(doc.data()) &&
+      now - doc.updateTime.toMillis() > ABANDONED_ATTEMPT_MAX_AGE_MS;
+    if (abandoned) {
+      await doc.ref.delete();
+    } else {
+      kept.push(doc);
+    }
+  }
+  return kept;
 }
 
 /** Estat de reconnexió d'una connexió respecte de l'aplicació actual del grup. */
 export function connectionReconnectState(
   conn: DocumentData,
-  currentAppId: string,
-  legacyAppId: string | null
+  currentAppId: string
 ): { needsReconnect: boolean; reason: string | null } {
   const status = conn.status as string | undefined;
   if (status === "inactive") {
@@ -337,7 +317,7 @@ export function connectionReconnectState(
   if (!conn.sessionId) {
     return { needsReconnect: true, reason: (conn.reconnectReason as string) ?? APP_CHANGED };
   }
-  if (connectionAppId(conn, legacyAppId) !== currentAppId) {
+  if (conn.appId !== currentAppId) {
     return { needsReconnect: true, reason: APP_CHANGED };
   }
   return { needsReconnect: false, reason: null };
@@ -372,9 +352,8 @@ export async function revokeSession(
 /**
  * Després de canviar o eliminar l'aplicació del grup: les connexions creades
  * amb una altra aplicació passen a "cal reconnectar" (i se'n revoca la sessió
- * si tenim les credencials amb què es va crear). Les antigues sense appId que
- * coincideixen amb la nova aplicació (migració amb el mateix app id) es
- * marquen amb l'appId i continuen funcionant sense reconnectar.
+ * si tenim les credencials amb què es va crear). Les creades amb la mateixa
+ * aplicació (desar de nou el mateix app id) continuen funcionant.
  */
 export async function reconcileGroupConnections(
   db: Firestore,
@@ -382,7 +361,6 @@ export async function reconcileGroupConnections(
   opts: {
     newAppId: string | null;
     previousCreds: EbAppCredentials | null;
-    legacyAppId: string | null;
     reason: string;
   }
 ): Promise<{ kept: number; reconnect: number; revoked: number }> {
@@ -395,9 +373,8 @@ export async function reconcileGroupConnections(
     // Un intent de SCA abandonat no és una connexió: no es toca (si es
     // marqués "cal reconnectar", reapareixeria a la pantalla com si ho fos).
     if (!wasEverConnected(conn)) continue;
-    const appId = connectionAppId(conn, opts.legacyAppId);
+    const appId = conn.appId as string | undefined;
     if (opts.newAppId && appId === opts.newAppId) {
-      if (!conn.appId) await doc.ref.set({ appId: opts.newAppId }, { merge: true });
       kept++;
       continue;
     }
@@ -429,8 +406,7 @@ export async function deactivateMemberConnections(
   db: Firestore,
   groupId: string,
   uid: string,
-  creds: EbAppCredentials | null,
-  legacyAppId: string | null
+  creds: EbAppCredentials | null
 ): Promise<number> {
   const snap = await db
     .collection(`users/${uid}/bank_connections`)
@@ -439,7 +415,7 @@ export async function deactivateMemberConnections(
   for (const doc of snap.docs) {
     const conn = doc.data();
     const sessionId = conn.sessionId as string | undefined;
-    if (sessionId && creds && connectionAppId(conn, legacyAppId) === creds.appId) {
+    if (sessionId && creds && conn.appId === creds.appId) {
       await revokeSession(creds, sessionId, { groupId, connectionId: doc.id });
     }
     await doc.ref.set(

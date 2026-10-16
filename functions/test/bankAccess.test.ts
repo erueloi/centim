@@ -4,14 +4,13 @@
  * Enable Banking.
  *
  * Personatges:
- *  - alice:   membre d'un grup de la llista de transició (gAllowed, sense app pròpia)
- *  - mallory: membre d'un grup sense aplicació pròpia ni a la llista (gOther)
- *  - eve:     apunta el seu currentGroupId a gAllowed sense ser-ne membre
+ *  - alice:   membre d'un grup amb aplicació d'Enable Banking (gWithApp)
+ *  - mallory: membre d'un grup sense aplicació (gOther)
+ *  - eve:     apunta el seu currentGroupId a gWithApp sense ser-ne membre
  *  - nobody:  sense grup
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { parseAllowedGroupIds } from "../src/bankConnections.js";
 import { NO_BANK_APP, requireBankAccess } from "../src/bankApp.js";
 import { startBankAuth } from "../src/startBankAuth.js";
 import { finalizeBankSession } from "../src/finalizeBankSession.js";
@@ -28,16 +27,12 @@ const FUNCTIONS = [
   ["finalizeBankSession", finalizeBankSession, { code: "c", state: "s" }],
   ["fetchBankTransactions", fetchBankTransactions, {}],
   ["listBankAccounts", listBankAccounts, {}],
-  ["inspectBankSessionAccounts", inspectBankSessionAccounts, { connectionId: "caixabank" }],
+  ["inspectBankSessionAccounts", inspectBankSessionAccounts, { connectionId: "bbva-1" }],
   ["updateBankAccountConfig", updateBankAccountConfig, { accountKey: "k", sync: true }],
   ["listAspsps", listAspsps, { country: "ES" }],
 ] as const;
 
 let fetchSpy: ReturnType<typeof vi.spyOn>;
-
-beforeAll(() => {
-  process.env.BANK_ALLOWED_GROUP_IDS = " gAllowed , ,";
-});
 
 beforeEach(async () => {
   await clearFirestore();
@@ -47,11 +42,16 @@ beforeEach(async () => {
 
   const firestore = db();
   const batch = firestore.batch();
-  batch.set(firestore.doc("groups/gAllowed"), { memberIds: ["alice"], ownerId: "alice" });
+  batch.set(firestore.doc("groups/gWithApp"), { memberIds: ["alice"], ownerId: "alice" });
   batch.set(firestore.doc("groups/gOther"), { memberIds: ["mallory"], ownerId: "mallory" });
-  batch.set(firestore.doc("users/alice"), { currentGroupId: "gAllowed" });
+  // Només cal que existeixi: aquests tests no desxifren la clau.
+  batch.set(firestore.doc("bank_apps/gWithApp"), {
+    appId: "11111111-2222-4333-8444-555555555555",
+    env: "production",
+  });
+  batch.set(firestore.doc("users/alice"), { currentGroupId: "gWithApp" });
   batch.set(firestore.doc("users/mallory"), { currentGroupId: "gOther" });
-  batch.set(firestore.doc("users/eve"), { currentGroupId: "gAllowed" });
+  batch.set(firestore.doc("users/eve"), { currentGroupId: "gWithApp" });
   batch.set(firestore.doc("users/nobody"), { currentGroupId: null });
   await batch.commit();
 });
@@ -60,27 +60,15 @@ afterEach(() => {
   fetchSpy.mockRestore();
 });
 
-describe("parseAllowedGroupIds", () => {
-  it("ignora espais i elements buits", () => {
-    expect([...parseAllowedGroupIds(" a, b ,,c ,")]).toEqual(["a", "b", "c"]);
-  });
-
-  it("buit o sense definir = cap grup", () => {
-    expect(parseAllowedGroupIds("").size).toBe(0);
-    expect(parseAllowedGroupIds(undefined).size).toBe(0);
-  });
-});
-
 describe("requireBankAccess", () => {
-  it("un grup de la llista de transició fa servir l'aplicació global", async () => {
+  it("un membre d'un grup amb aplicació hi té accés", async () => {
     await expect(requireBankAccess(db(), "alice")).resolves.toMatchObject({
-      groupId: "gAllowed",
-      app: null,
-      legacy: true,
+      groupId: "gWithApp",
+      app: { appId: "11111111-2222-4333-8444-555555555555" },
     });
   });
 
-  it("un grup sense aplicació pròpia ni a la llista queda bloquejat amb el motiu propi", async () => {
+  it("un grup sense aplicació queda bloquejat amb el motiu propi (cap aplicació de reserva)", async () => {
     await expect(requireBankAccess(db(), "mallory")).rejects.toMatchObject({
       code: "failed-precondition",
       message: "El teu grup encara no té configurada la connexió bancària.",
@@ -88,7 +76,7 @@ describe("requireBankAccess", () => {
     });
   });
 
-  it("apuntar el currentGroupId a un grup amb accés sense ser-ne membre no serveix", async () => {
+  it("apuntar el currentGroupId a un grup amb aplicació sense ser-ne membre no serveix", async () => {
     await expect(requireBankAccess(db(), "eve")).rejects.toMatchObject({
       code: "permission-denied",
     });
@@ -98,17 +86,6 @@ describe("requireBankAccess", () => {
     await expect(requireBankAccess(db(), "nobody")).rejects.toMatchObject({
       code: "failed-precondition",
     });
-  });
-
-  it("amb la llista buida, un grup sense app pròpia queda bloquejat", async () => {
-    process.env.BANK_ALLOWED_GROUP_IDS = "";
-    try {
-      await expect(requireBankAccess(db(), "alice")).rejects.toMatchObject({
-        details: { reason: NO_BANK_APP },
-      });
-    } finally {
-      process.env.BANK_ALLOWED_GROUP_IDS = "gAllowed";
-    }
   });
 });
 
@@ -130,7 +107,7 @@ describe("les Functions bancàries", () => {
     });
   }
 
-  it("un grup amb accés passa el control (listBankAccounts, sense connexions)", async () => {
+  it("un grup amb aplicació passa el control (listBankAccounts, sense connexions)", async () => {
     await expect(listBankAccounts.run(callAs("alice"))).resolves.toMatchObject({
       connections: [],
       groupAccounts: [],
@@ -138,7 +115,7 @@ describe("les Functions bancàries", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("un grup amb accés passa el control (updateBankAccountConfig valida les dades)", async () => {
+  it("un grup amb aplicació passa el control (updateBankAccountConfig valida les dades)", async () => {
     await expect(updateBankAccountConfig.run(callAs("alice", {}))).rejects.toMatchObject({
       code: "invalid-argument",
     });

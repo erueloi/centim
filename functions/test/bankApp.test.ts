@@ -5,7 +5,6 @@
  * Personatges:
  *  - alice: owner de gA · bob: membre de gA
  *  - mallory: owner de gB (sense aplicació)
- *  - eloi: owner de gLegacy (llista de transició, aplicació global) · jose: membre
  */
 import { logger } from "firebase-functions/v2";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,10 +42,8 @@ import {
 
 const GROUP_APP_ID = "11111111-2222-4333-8444-555555555555";
 const OTHER_APP_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-const LEGACY_APP_ID = "99999999-8888-4777-8666-555555555555";
 const GROUP_PEM = generatePem();
 const OTHER_PEM = generatePem();
-const LEGACY_PEM = generatePem();
 const KEYRING = testKeyring();
 
 let eb: { calls: EbCall[]; spy: ReturnType<typeof vi.spyOn> };
@@ -61,7 +58,7 @@ function useEnableBanking(overrides: Partial<Record<string, EbResponse>> = {}) {
 function expectNoKeyIn(value: unknown) {
   const text = JSON.stringify(value) ?? "";
   expect(text).not.toContain("PRIVATE KEY");
-  for (const pem of [GROUP_PEM, OTHER_PEM, LEGACY_PEM]) {
+  for (const pem of [GROUP_PEM, OTHER_PEM]) {
     for (const fragment of pemFragments(pem)) {
       expect(text).not.toContain(fragment);
     }
@@ -81,10 +78,6 @@ const account = (n: number) => ({
 });
 
 beforeAll(() => {
-  process.env.BANK_ALLOWED_GROUP_IDS = "gLegacy";
-  process.env.ENABLEBANKING_ENV = "production";
-  process.env.ENABLEBANKING_APP_ID_PROD = LEGACY_APP_ID;
-  process.env.ENABLEBANKING_PEM_PROD = LEGACY_PEM;
   process.env.BANK_APP_MASTER_KEYRING = KEYRING;
 });
 
@@ -105,13 +98,10 @@ beforeEach(async () => {
   const batch = db().batch();
   batch.set(db().doc("groups/gA"), { memberIds: ["alice", "bob"], ownerId: "alice" });
   batch.set(db().doc("groups/gB"), { memberIds: ["mallory"], ownerId: "mallory" });
-  batch.set(db().doc("groups/gLegacy"), { memberIds: ["eloi", "jose"], ownerId: "eloi" });
   for (const [uid, groupId] of [
     ["alice", "gA"],
     ["bob", "gA"],
     ["mallory", "gB"],
-    ["eloi", "gLegacy"],
-    ["jose", "gLegacy"],
   ]) {
     batch.set(db().doc(`users/${uid}`), { currentGroupId: groupId, email: `${uid}@example.com` });
   }
@@ -255,13 +245,6 @@ describe("getBankSetup", () => {
     });
   });
 
-  it("un grup de la llista de transició apareix com a aplicació global", async () => {
-    await expect(getBankSetup.run(callAs("jose"))).resolves.toMatchObject({
-      configured: true,
-      source: "legacy",
-      isOwner: false,
-    });
-  });
 });
 
 describe("cada grup fa servir la seva aplicació", () => {
@@ -513,51 +496,56 @@ describe("canvi d'aplicació i comptes accessibles", () => {
   });
 });
 
-describe("migració del grup de transició sense reconnectar", () => {
-  beforeEach(async () => {
-    // Connexions creades amb l'aplicació global: sense appId.
-    await seedConnection("eloi", "caixabank", {
-      groupId: "gLegacy", sessionId: "sess-eloi", aspspName: "CaixaBank", accounts: [account(1)],
+describe("tornar a desar la mateixa aplicació i intents abandonats", () => {
+  it("desar de nou el mateix app id (p. ex. renovar la clau) conserva les connexions", async () => {
+    await saveGroupApp();
+    await seedConnection("bob", "bbva-1", {
+      groupId: "gA", appId: GROUP_APP_ID, sessionId: "s-1", connectedAt: new Date(), accounts: [account(1)],
     });
-    await seedConnection("jose", "caixabank-2", {
-      groupId: "gLegacy", sessionId: "sess-jose", aspspName: "CaixaBank", accounts: [account(2)],
-    });
-    // Com a producció: un intent abandonat, sense sessió ni comptes.
-    await seedConnection("eloi", "caixabank-abandonat", {
-      groupId: "gLegacy", status: "authorizing", aspspName: "CaixaBank", pendingState: "y",
-    });
-  });
+    eb.calls.length = 0;
 
-  it("abans de migrar, el grup fa servir l'aplicació global i les connexions són vàlides", async () => {
-    const list = await listBankAccounts.run(callAs("jose"));
-    expect(list.connections[0]).toMatchObject({ needsReconnect: false });
-    await startBankAuth.run(callAs("eloi", { connectionId: "caixabank" }));
-    expect(eb.calls.find((c) => c.path === "/auth")?.kid).toBe(LEGACY_APP_ID);
-  });
-
-  it("amb el MATEIX app id i clau, les connexions es conserven (només s'hi afegeix l'appId)", async () => {
-    const result = await saveGroupApp(LEGACY_APP_ID, LEGACY_PEM, "eloi");
-    expect(result).toMatchObject({ connectionsKept: 2, connectionsToReconnect: 0 });
+    const result = await saveGroupApp();
+    expect(result).toMatchObject({ connectionsKept: 1, connectionsToReconnect: 0 });
     expect(eb.calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
-
-    for (const [uid, id, session] of [["eloi", "caixabank", "sess-eloi"], ["jose", "caixabank-2", "sess-jose"]]) {
-      const conn = (await db().doc(`users/${uid}/bank_connections/${id}`).get()).data()!;
-      expect(conn).toMatchObject({ appId: LEGACY_APP_ID, sessionId: session });
-      expect(conn.status).toBeUndefined();
-    }
-    const abandoned = (await db().doc("users/eloi/bank_connections/caixabank-abandonat").get()).data()!;
-    expect(abandoned).toMatchObject({ status: "authorizing" });
-    expect(abandoned.appId).toBeUndefined();
-    await expect(getBankSetup.run(callAs("jose"))).resolves.toMatchObject({ source: "group" });
-    const list = await listBankAccounts.run(callAs("jose"));
-    expect(list.connections[0]).toMatchObject({ needsReconnect: false });
+    const conn = (await db().doc("users/bob/bank_connections/bbva-1").get()).data()!;
+    expect(conn).toMatchObject({ sessionId: "s-1", appId: GROUP_APP_ID });
   });
 
-  it("amb una aplicació diferent, cal reconnectar i se'n revoquen les sessions amb l'app global", async () => {
-    const result = await saveGroupApp(OTHER_APP_ID, OTHER_PEM, "eloi");
-    expect(result).toMatchObject({ connectionsKept: 0, connectionsToReconnect: 2 });
-    const revoked = eb.calls.filter((c) => c.method === "DELETE");
-    expect(revoked.map((c) => c.kid)).toEqual([LEGACY_APP_ID, LEGACY_APP_ID]);
+  it("una connexió sense appId (d'abans de les aplicacions per grup) cal reconnectar-la", async () => {
+    await saveGroupApp();
+    await seedConnection("bob", "antiga", {
+      groupId: "gA", sessionId: "s-antiga", aspspName: "CaixaBank", accounts: [account(1)],
+    });
+    const list = await listBankAccounts.run(callAs("bob"));
+    expect(list.connections[0]).toMatchObject({ connectionId: "antiga", needsReconnect: true });
+  });
+
+  it("els intents abandonats de més de 24 h s'esborren; els recents i les connexions reals no", async () => {
+    await saveGroupApp();
+    await seedConnection("bob", "abandonat", {
+      groupId: "gA", status: "authorizing", aspspName: "CaixaBank", pendingState: "x",
+    });
+    await seedConnection("bob", "real", {
+      groupId: "gA", appId: GROUP_APP_ID, sessionId: "s-real", connectedAt: new Date(), accounts: [account(1)],
+    });
+    // Un altre grup no es toca.
+    await seedConnection("bob", "altre-grup", { groupId: "gZ", status: "authorizing" });
+
+    const { pruneAbandonedAttempts } = await import("../src/bankApp.js");
+    const { listBankConnectionDocs } = await import("../src/bankConnections.js");
+
+    // Recent: es conserva (l'usuari pot estar autenticant-se al banc ara mateix).
+    let { docs } = await listBankConnectionDocs(db(), "bob");
+    expect((await pruneAbandonedAttempts(docs)).map((d) => d.id).sort()).toEqual(["abandonat", "real"]);
+    expect((await db().doc("users/bob/bank_connections/abandonat").get()).exists).toBe(true);
+
+    // Al cap de 25 h: l'abandonat desapareix, la connexió real es queda.
+    ({ docs } = await listBankConnectionDocs(db(), "bob"));
+    const later = Date.now() + 25 * 60 * 60 * 1000;
+    expect((await pruneAbandonedAttempts(docs, later)).map((d) => d.id)).toEqual(["real"]);
+    expect((await db().doc("users/bob/bank_connections/abandonat").get()).exists).toBe(false);
+    expect((await db().doc("users/bob/bank_connections/real").get()).exists).toBe(true);
+    expect((await db().doc("users/bob/bank_connections/altre-grup").get()).exists).toBe(true);
   });
 });
 

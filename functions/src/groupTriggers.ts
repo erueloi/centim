@@ -10,8 +10,6 @@ import {
   EbAppCredentials,
   credentialsFor,
   deactivateMemberConnections,
-  isLegacyGroup,
-  legacyAppIdOrNull,
   loadGroupBankApp,
 } from "./bankApp.js";
 
@@ -42,17 +40,14 @@ export const onGroupMembersChanged = onDocumentUpdated(
     let creds: EbAppCredentials | null = null;
     try {
       const app = await loadGroupBankApp(db, groupId);
-      if (app || isLegacyGroup(groupId)) {
-        creds = credentialsFor({ groupId, app, legacy: !app });
-      }
+      if (app) creds = credentialsFor({ groupId, app });
     } catch {
       creds = null; // sense credencials: només es marquen com a inactives
     }
-    const legacyAppId = legacyAppIdOrNull();
 
     let total = 0;
     for (const uid of removed) {
-      total += await deactivateMemberConnections(db, groupId, uid, creds, legacyAppId);
+      total += await deactivateMemberConnections(db, groupId, uid, creds);
     }
     logger.info("Connexions bancàries de membres sortints desactivades", {
       groupId,

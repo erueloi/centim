@@ -808,10 +808,6 @@ class AppLocalizationsCa extends AppLocalizations {
       'No s\'ha pogut completar l\'operació. Torna-ho a provar.';
 
   @override
-  String get bankNotEnabledForGroup =>
-      'La connexió bancària encara no està disponible per al teu grup.';
-
-  @override
   String get bankNoAppTitle => 'El grup encara no té connexió bancària';
 
   @override
@@ -939,13 +935,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get bankDeleted => 'Aplicació del grup eliminada.';
-
-  @override
-  String get bankLegacyNotice =>
-      'El grup encara fa servir l\'aplicació compartida antiga. Configura la vostra: amb el mateix id i la mateixa clau, no caldrà reconnectar cap banc.';
-
-  @override
-  String get bankSetupOwnApp => 'Configura l\'aplicació del grup';
 
   @override
   String get bankAccessibleAccountsTitle => 'Comptes accessibles';

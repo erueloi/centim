@@ -13,14 +13,10 @@ import {
   ibansOf,
   maskIban,
 } from "./ebAccounts.js";
-import {
-  LEGACY_CONNECTION_ID,
-  requireBankConnectionDoc,
-} from "./bankConnections.js";
+import { requireBankConnectionDoc } from "./bankConnections.js";
 import {
   connectionReconnectState,
   credentialsFor,
-  legacyAppIdOrNull,
   requireBankAccess,
 } from "./bankApp.js";
 
@@ -39,14 +35,8 @@ export const inspectBankSessionAccounts = onCall(
     // Abans de qualsevol crida a Enable Banking.
     const access = await requireBankAccess(db, uid);
     const connectionId =
-      (request.data?.connectionId as string | undefined)?.trim() ||
-      LEGACY_CONNECTION_ID;
-    const snap = await requireBankConnectionDoc(
-      db,
-      uid,
-      connectionId,
-      LEGACY_CONNECTION_ID
-    );
+      (request.data?.connectionId as string | undefined)?.trim() ?? "";
+    const snap = await requireBankConnectionDoc(db, uid, connectionId);
     const sessionId = snap.get("sessionId") as string | undefined;
     if (!sessionId) {
       throw new HttpsError(
@@ -57,7 +47,7 @@ export const inspectBankSessionAccounts = onCall(
     }
 
     const creds = credentialsFor(access);
-    const reconnect = connectionReconnectState(snap.data(), creds.appId, legacyAppIdOrNull());
+    const reconnect = connectionReconnectState(snap.data(), creds.appId);
     if (reconnect.needsReconnect) {
       throw new HttpsError(
         "failed-precondition",

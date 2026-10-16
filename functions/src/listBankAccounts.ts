@@ -5,15 +5,11 @@ import { getFirestore } from "firebase-admin/firestore";
 import { REGION, BANK_FUNCTION_SECRETS } from "./config.js";
 import { requireUid } from "./enableBanking.js";
 import { EbAccount, ibansOf, maskIban, accountKeyOf } from "./ebAccounts.js";
+import { listBankConnectionDocs } from "./bankConnections.js";
 import {
-  LEGACY_CONNECTION_ID,
-  listBankConnectionDocs,
-} from "./bankConnections.js";
-import {
-  connectionAppId,
   connectionReconnectState,
   groupConnectionDocs,
-  legacyAppIdOrNull,
+  pruneAbandonedAttempts,
   requireBankAccess,
   wasEverConnected,
 } from "./bankApp.js";
@@ -35,25 +31,28 @@ export const listBankAccounts = onCall(
     const uid = requireUid(request);
     const db = getFirestore();
     const access = await requireBankAccess(db, uid);
-    const legacyAppId = legacyAppIdOrNull();
-    const currentAppId = access.app?.appId ?? legacyAppId ?? "";
+    const currentAppId = access.app.appId;
 
-    const { docs } = await listBankConnectionDocs(db, uid, LEGACY_CONNECTION_ID);
+    // Els intents de SCA abandonats de fa més de 24 h s'esborren aquí: no
+    // tenen sessió ni comptes, i si no, s'anirien acumulant.
+    const { docs } = await listBankConnectionDocs(db, uid);
+    const current = await pruneAbandonedAttempts(docs);
     // Totes les que han estat connectades alguna vegada (sigui quin sigui
     // l'estat: una renovació a mitges no pot amagar una connexió). Els
-    // intents de SCA abandonats que no han connectat mai no es mostren.
-    const visible = docs.filter((doc) => wasEverConnected(doc.data()));
+    // intents recents que encara no han connectat no es mostren.
+    const visible = current.filter((doc) => wasEverConnected(doc.data()));
 
     const connections = visible.map((snap) => {
       const stored = (snap.get("accounts") as EbAccount[] | undefined) ?? [];
       const accountConfig =
         (snap.get("accountConfig") as Record<string, unknown> | undefined) ?? {};
-      const aspspName = (snap.get("aspspName") as string | undefined) ?? "CaixaBank";
+      const aspspName = (snap.get("aspspName") as string | undefined) ?? null;
       const connectionLabel =
         (snap.get("connectionLabel") as string | undefined) ??
         stored.map((account) => account.name?.trim()).find(Boolean) ??
-        aspspName;
-      const reconnect = connectionReconnectState(snap.data(), currentAppId, legacyAppId);
+        aspspName ??
+        "Banc";
+      const reconnect = connectionReconnectState(snap.data(), currentAppId);
 
       const accounts = stored.map((acc) => {
         const key = accountKeyOf(acc);
@@ -92,12 +91,7 @@ export const listBankAccounts = onCall(
         .filter((value): value is string => !!value)
         .sort()[0] ?? null;
 
-    const groupAccounts = await accessibleGroupAccounts(
-      db,
-      access.groupId,
-      currentAppId,
-      legacyAppId
-    );
+    const groupAccounts = await accessibleGroupAccounts(db, access.groupId, currentAppId);
 
     logger.info("listBankAccounts OK (cache)", {
       uid,
@@ -107,7 +101,6 @@ export const listBankAccounts = onCall(
     });
 
     return {
-      // Camps legacy perquè les versions publicades de l'app continuïn funcionant.
       validUntil,
       accounts,
       connections,
@@ -123,8 +116,7 @@ export const listBankAccounts = onCall(
 async function accessibleGroupAccounts(
   db: FirebaseFirestore.Firestore,
   groupId: string,
-  currentAppId: string,
-  legacyAppId: string | null
+  currentAppId: string
 ) {
   const docs = await groupConnectionDocs(db, groupId);
   const active = docs.filter(
@@ -132,7 +124,7 @@ async function accessibleGroupAccounts(
       !!doc.get("sessionId") &&
       doc.get("status") !== "inactive" &&
       doc.get("status") !== "needs-reconnect" &&
-      connectionAppId(doc.data(), legacyAppId) === currentAppId
+      doc.get("appId") === currentAppId
   );
 
   const memberUids = [...new Set(active.map((doc) => doc.ref.parent.parent?.id ?? ""))]
@@ -160,7 +152,7 @@ async function accessibleGroupAccounts(
       out.push({
         ibanMasked: maskIban(ibansOf(acc)[0] ?? ""),
         name: acc.name ?? null,
-        aspspName: (doc.get("aspspName") as string | undefined) ?? "CaixaBank",
+        aspspName: (doc.get("aspspName") as string | undefined) ?? "",
         memberName: memberName.get(memberUid) ?? null,
       });
     }

@@ -9,8 +9,6 @@ import {
   EbAppCredentials,
   credentialsFor,
   getAspsps,
-  isLegacyGroup,
-  legacyAppIdOrNull,
   loadGroupBankApp,
   normalizeCountry,
   reconcileGroupConnections,
@@ -48,10 +46,9 @@ export const getBankSetup = onCall(
         isOwner,
       };
     }
-    const legacy = isLegacyGroup(groupId);
     return {
-      configured: legacy,
-      source: legacy ? "legacy" : null,
+      configured: false,
+      source: null,
       appIdShort: null,
       env: null,
       appName: null,
@@ -83,9 +80,7 @@ export const saveBankAppCredentials = onCall(
     let previousCreds: EbAppCredentials | null = null;
     try {
       if (previousApp) {
-        previousCreds = credentialsFor({ groupId, app: previousApp, legacy: false });
-      } else if (isLegacyGroup(groupId)) {
-        previousCreds = credentialsFor({ groupId, app: null, legacy: true });
+        previousCreds = credentialsFor({ groupId, app: previousApp });
       }
     } catch {
       previousCreds = null;
@@ -95,7 +90,6 @@ export const saveBankAppCredentials = onCall(
     const result = await reconcileGroupConnections(db, groupId, {
       newAppId: validated.appId,
       previousCreds,
-      legacyAppId: legacyAppIdOrNull(),
       reason: "app-changed",
     });
 
@@ -131,14 +125,13 @@ export const deleteBankAppCredentials = onCall(
 
     let creds: EbAppCredentials | null = null;
     try {
-      creds = credentialsFor({ groupId, app, legacy: false });
+      creds = credentialsFor({ groupId, app });
     } catch {
       creds = null;
     }
     const result = await reconcileGroupConnections(db, groupId, {
       newAppId: null,
       previousCreds: creds,
-      legacyAppId: legacyAppIdOrNull(),
       reason: "app-removed",
     });
     await db.doc(bankAppDoc(groupId)).delete();

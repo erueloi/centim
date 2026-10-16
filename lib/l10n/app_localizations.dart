@@ -1586,12 +1586,6 @@ abstract class AppLocalizations {
   /// **'No s\'ha pogut completar l\'operació. Torna-ho a provar.'**
   String get authErrorGeneric;
 
-  /// No description provided for @bankNotEnabledForGroup.
-  ///
-  /// In ca, this message translates to:
-  /// **'La connexió bancària encara no està disponible per al teu grup.'**
-  String get bankNotEnabledForGroup;
-
   /// No description provided for @bankNoAppTitle.
   ///
   /// In ca, this message translates to:
@@ -1819,18 +1813,6 @@ abstract class AppLocalizations {
   /// In ca, this message translates to:
   /// **'Aplicació del grup eliminada.'**
   String get bankDeleted;
-
-  /// No description provided for @bankLegacyNotice.
-  ///
-  /// In ca, this message translates to:
-  /// **'El grup encara fa servir l\'aplicació compartida antiga. Configura la vostra: amb el mateix id i la mateixa clau, no caldrà reconnectar cap banc.'**
-  String get bankLegacyNotice;
-
-  /// No description provided for @bankSetupOwnApp.
-  ///
-  /// In ca, this message translates to:
-  /// **'Configura l\'aplicació del grup'**
-  String get bankSetupOwnApp;
 
   /// No description provided for @bankAccessibleAccountsTitle.
   ///

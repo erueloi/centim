@@ -18,11 +18,11 @@ import 'bank_app_wizard.dart';
 
 enum _ConnState { loading, ready, noApp, error }
 
-/// El grup actual no té accés a la connexió bancària: missatge informatiu,
-/// sense botons de reintentar ni de connectar (no depèn de l'usuari).
-class BankNotEnabledNotice extends StatelessWidget {
-  final String? message;
-  const BankNotEnabledNotice({super.key, this.message});
+/// El grup no té aplicació d'Enable Banking i l'usuari no n'és l'owner:
+/// missatge informatiu, sense botons de reintentar ni de connectar (no depèn
+/// d'ell).
+class BankNoAppNotice extends StatelessWidget {
+  const BankNoAppNotice({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +34,7 @@ class BankNotEnabledNotice extends StatelessWidget {
           const Icon(Icons.lock_clock_outlined, size: 48, color: Colors.grey),
           const SizedBox(height: 16),
           Text(
-            message ?? l10n.bankNotEnabledForGroup,
+            l10n.bankNoAppMember,
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 16),
           ),
@@ -133,31 +133,21 @@ class _BankSyncScreenState extends ConsumerState<BankSyncScreen> {
     _load();
   }
 
-  /// Obre l'assistent complet o només el formulari de credencials.
-  Future<void> _openCredentialsPage({required bool fullWizard}) async {
+  /// "Canvia les credencials": només el formulari de l'id i la clau.
+  Future<void> _openCredentialsPage() async {
     final l10n = AppLocalizations.of(context)!;
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (pageContext) => Scaffold(
-          appBar: AppBar(
-            title: Text(
-              fullWizard ? l10n.bankSetupOwnApp : l10n.bankChangeCredentials,
-            ),
-          ),
+          appBar: AppBar(title: Text(l10n.bankChangeCredentials)),
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (fullWizard)
-                BankAppWizard(onSaved: (result) {
-                  Navigator.pop(pageContext);
-                  _onSaved(result);
-                })
-              else
-                BankCredentialsForm(onSaved: (result) {
-                  Navigator.pop(pageContext);
-                  _onSaved(result);
-                }),
+              BankCredentialsForm(onSaved: (result) {
+                Navigator.pop(pageContext);
+                _onSaved(result);
+              }),
             ],
           ),
         ),
@@ -330,7 +320,7 @@ class _BankSyncScreenState extends ConsumerState<BankSyncScreen> {
   Widget _buildNoApp() {
     final l10n = AppLocalizations.of(context)!;
     if (_setup?.isOwner != true) {
-      return BankNotEnabledNotice(message: l10n.bankNoAppMember);
+      return const BankNoAppNotice();
     }
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -407,31 +397,6 @@ class _BankSyncScreenState extends ConsumerState<BankSyncScreen> {
 
   Widget _buildAppStatusCard(BankSetup setup) {
     final l10n = AppLocalizations.of(context)!;
-    if (setup.isLegacy) {
-      return Card(
-        color: Colors.blueGrey.withValues(alpha: 0.08),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.bankAppStatusTitle,
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text(l10n.bankLegacyNotice),
-              if (setup.isOwner) ...[
-                const SizedBox(height: 8),
-                FilledButton.tonalIcon(
-                  onPressed: () => _openCredentialsPage(fullWizard: true),
-                  icon: const Icon(Icons.settings_suggest_outlined),
-                  label: Text(l10n.bankSetupOwnApp),
-                ),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
 
     final env = setup.env == 'production' ? l10n.bankEnvProduction : l10n.bankEnvSandbox;
     final date = setup.validatedAt == null
@@ -461,7 +426,7 @@ class _BankSyncScreenState extends ConsumerState<BankSyncScreen> {
             if (setup.isOwner)
               Wrap(spacing: 8, children: [
                 TextButton.icon(
-                  onPressed: () => _openCredentialsPage(fullWizard: false),
+                  onPressed: _openCredentialsPage,
                   icon: const Icon(Icons.key_outlined, size: 18),
                   label: Text(l10n.bankChangeCredentials),
                 ),

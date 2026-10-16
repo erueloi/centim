@@ -7,11 +7,7 @@ part 'bank_sync_service.g.dart';
 /// Regió on estan desplegades les Cloud Functions (Enable Banking proxy).
 const String _kFunctionsRegion = 'europe-west1';
 
-/// Motiu (`details.reason`) que retornen les Functions bancàries quan el grup
-/// actual no té accés a la connexió bancària.
-const String kBankNotEnabledReason = 'bank-not-enabled';
-
-/// Motius (`details.reason`) de les Functions bancàries de la fase 1.
+/// Motius (`details.reason`) de les Functions bancàries.
 const String kNoBankAppReason = 'no-bank-app';
 const String kAppChangedReason = 'app-changed';
 const String kNotGroupOwnerReason = 'not-group-owner';
@@ -23,24 +19,16 @@ String? bankErrorReason(Object error) {
   return details is Map ? details['reason'] as String? : null;
 }
 
-/// Cert si l'error és el bloqueig "la connexió bancària no està disponible per
-/// al teu grup". No n'hi ha prou amb `permission-denied`: les Functions també
-/// el fan servir per a altres casos (p. ex. un 401/403 d'Enable Banking).
-bool isBankNotEnabled(Object error) {
-  if (error is! FirebaseFunctionsException) return false;
-  if (error.code != 'permission-denied') return false;
-  return bankErrorReason(error) == kBankNotEnabledReason;
-}
-
-/// El grup no té aplicació d'Enable Banking (ni pròpia ni de transició).
-bool isNoBankApp(Object error) =>
-    isBankNotEnabled(error) || bankErrorReason(error) == kNoBankAppReason;
+/// El grup no té aplicació d'Enable Banking. Es reconeix pel motiu, no pel
+/// codi: les Functions també fan servir `failed-precondition` i
+/// `permission-denied` per a altres casos (p. ex. un 401/403 d'Enable Banking).
+bool isNoBankApp(Object error) => bankErrorReason(error) == kNoBankAppReason;
 
 /// Estat de l'aplicació d'Enable Banking del grup (mai inclou la clau).
 class BankSetup {
   final bool configured;
 
-  /// 'group' (aplicació pròpia), 'legacy' (aplicació compartida antiga) o null.
+  /// 'group' (aplicació pròpia del grup) o null si no n'hi ha.
   final String? source;
   final String? appIdShort;
   final String? env;
@@ -57,8 +45,6 @@ class BankSetup {
     required this.validatedAt,
     required this.isOwner,
   });
-
-  bool get isLegacy => source == 'legacy';
 
   factory BankSetup.fromMap(Map<String, dynamic> map) => BankSetup(
         configured: map['configured'] as bool? ?? false,
@@ -290,57 +276,34 @@ class BankConnectionState {
         memberName: map['memberName'] as String?,
       );
     }).toList();
-    if (rawConnections.isNotEmpty || data.containsKey('groupAccounts')) {
-      final connections = rawConnections.map((raw) {
-        final map = Map<String, dynamic>.from(raw as Map);
-        final connectionId = map['connectionId'] as String? ?? '';
-        final label = map['label'] as String? ?? 'CaixaBank';
-        final accounts = ((map['accounts'] as List?) ?? const [])
-            .map((account) => _bankAccountInfoFromMap(
-                  Map<String, dynamic>.from(account as Map),
-                  fallbackConnectionId: connectionId,
-                  fallbackConnectionLabel: label,
-                ))
-            .toList();
-        return BankConnectionInfo(
-          connectionId: connectionId,
-          label: label,
-          validUntil: map['validUntil'] as String?,
-          status: map['status'] as String? ?? 'connected',
-          accounts: accounts,
-          aspspName: map['aspspName'] as String?,
-          needsReconnect: map['needsReconnect'] as bool? ?? false,
-          reconnectReason: map['reconnectReason'] as String?,
-        );
-      }).toList();
-      return BankConnectionState(
-        validUntil: data['validUntil'] as String?,
-        connections: connections,
-        accounts:
-            connections.expand((connection) => connection.accounts).toList(),
-        groupAccounts: groupAccounts,
+    final connections = rawConnections.map((raw) {
+      final map = Map<String, dynamic>.from(raw as Map);
+      final connectionId = map['connectionId'] as String? ?? '';
+      final aspspName = map['aspspName'] as String?;
+      final label = map['label'] as String? ?? aspspName ?? 'Banc';
+      final accounts = ((map['accounts'] as List?) ?? const [])
+          .map((account) => _bankAccountInfoFromMap(
+                Map<String, dynamic>.from(account as Map),
+                fallbackConnectionId: connectionId,
+                fallbackConnectionLabel: label,
+              ))
+          .toList();
+      return BankConnectionInfo(
+        connectionId: connectionId,
+        label: label,
+        validUntil: map['validUntil'] as String?,
+        status: map['status'] as String? ?? 'connected',
+        accounts: accounts,
+        aspspName: aspspName,
+        needsReconnect: map['needsReconnect'] as bool? ?? false,
+        reconnectReason: map['reconnectReason'] as String?,
       );
-    }
-
-    // Compatibilitat amb una Function antiga durant desplegaments escalonats.
-    final accounts = ((data['accounts'] as List?) ?? const [])
-        .map((account) => _bankAccountInfoFromMap(
-              Map<String, dynamic>.from(account as Map),
-              fallbackConnectionId: 'caixabank',
-              fallbackConnectionLabel: 'CaixaBank',
-            ))
-        .toList();
-    final connection = BankConnectionInfo(
-      connectionId: 'caixabank',
-      label: 'CaixaBank',
-      validUntil: data['validUntil'] as String?,
-      status: 'connected',
-      accounts: accounts,
-    );
+    }).toList();
     return BankConnectionState(
       validUntil: data['validUntil'] as String?,
-      connections: [connection],
-      accounts: accounts,
+      connections: connections,
+      accounts: connections.expand((connection) => connection.accounts).toList(),
+      groupAccounts: groupAccounts,
     );
   }
 }
@@ -504,7 +467,7 @@ class BankSyncService {
     return BankAuthStart(
       authUrl: data['authUrl'] as String,
       aspspName: data['aspspName'] as String? ?? '',
-      connectionId: data['connectionId'] as String? ?? 'caixabank',
+      connectionId: data['connectionId'] as String? ?? '',
       validUntil: data['validUntil'] as String?,
     );
   }

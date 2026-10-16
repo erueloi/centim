@@ -808,10 +808,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'The operation could not be completed. Please try again.';
 
   @override
-  String get bankNotEnabledForGroup =>
-      'Bank connection is not available for your group yet.';
-
-  @override
   String get bankNoAppTitle => 'Your group has no bank connection yet';
 
   @override
@@ -939,13 +935,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bankDeleted => 'Group application deleted.';
-
-  @override
-  String get bankLegacyNotice =>
-      'The group still uses the old shared application. Set up your own: with the same id and key, no bank needs to be reconnected.';
-
-  @override
-  String get bankSetupOwnApp => 'Set up the group application';
 
   @override
   String get bankAccessibleAccountsTitle => 'Accessible accounts';

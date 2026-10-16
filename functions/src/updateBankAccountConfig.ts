@@ -5,10 +5,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { REGION, BANK_FUNCTION_SECRETS } from "./config.js";
 import { requireUid } from "./enableBanking.js";
 import { EbAccount, accountKeyOf } from "./ebAccounts.js";
-import {
-  LEGACY_CONNECTION_ID,
-  listBankConnectionDocs,
-} from "./bankConnections.js";
+import { listBankConnectionDocs } from "./bankConnections.js";
 import { requireBankAccess } from "./bankApp.js";
 
 /**
@@ -46,7 +43,7 @@ export const updateBankAccountConfig = onCall(
     const requestedConnectionId = (
       request.data?.connectionId as string | undefined
     )?.trim();
-    const { docs } = await listBankConnectionDocs(db, uid, LEGACY_CONNECTION_ID);
+    const { docs } = await listBankConnectionDocs(db, uid);
     const candidates = requestedConnectionId
       ? docs.filter((doc) => doc.id === requestedConnectionId)
       : docs;

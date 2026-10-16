@@ -7,22 +7,6 @@ import { HttpsError } from "firebase-functions/v2/https";
 
 import { bankConnectionsCollection } from "./config.js";
 
-/** Id del document de connexió anterior al multi connexió (sense groupId). */
-export const LEGACY_CONNECTION_ID = "caixabank";
-
-/**
- * TRANSICIÓ (fase 0): interpreta BANK_ALLOWED_GROUP_IDS, ids separats per
- * comes (ignora espais i buits). El control d'accés és a bankApp.ts.
- */
-export function parseAllowedGroupIds(raw: string | undefined): Set<string> {
-  return new Set(
-    (raw ?? "")
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean)
-  );
-}
-
 export interface UserBankConnections {
   groupId: string;
   docs: QueryDocumentSnapshot<DocumentData>[];
@@ -55,30 +39,17 @@ export async function currentBankGroupId(
   return groupId;
 }
 
-/**
- * Connexions del grup actiu. El document legacy `caixabank`, que no tenia
- * groupId, s'associa al grup actual sense tocar sessionId, comptes ni config.
- */
+/** Connexions de l'usuari al seu grup actiu. */
 export async function listBankConnectionDocs(
   db: Firestore,
-  uid: string,
-  legacyConnectionId: string
+  uid: string
 ): Promise<UserBankConnections> {
   const groupId = await currentBankGroupId(db, uid);
-  const snapshot = await db.collection(bankConnectionsCollection(uid)).get();
-  const docs: QueryDocumentSnapshot<DocumentData>[] = [];
-
-  for (const doc of snapshot.docs) {
-    const docGroupId = doc.get("groupId") as string | undefined;
-    const isLegacy = doc.id === legacyConnectionId && !docGroupId;
-    if (docGroupId !== groupId && !isLegacy) continue;
-    docs.push(doc);
-    if (isLegacy) {
-      await doc.ref.set({ groupId }, { merge: true });
-    }
-  }
-
-  return { groupId, docs };
+  const snapshot = await db
+    .collection(bankConnectionsCollection(uid))
+    .where("groupId", "==", groupId)
+    .get();
+  return { groupId, docs: snapshot.docs };
 }
 
 export function assertValidConnectionId(connectionId: string): void {
@@ -91,15 +62,10 @@ export function assertValidConnectionId(connectionId: string): void {
 export async function requireBankConnectionDoc(
   db: Firestore,
   uid: string,
-  connectionId: string,
-  legacyConnectionId: string
+  connectionId: string
 ): Promise<QueryDocumentSnapshot<DocumentData>> {
   assertValidConnectionId(connectionId);
-  const { docs } = await listBankConnectionDocs(
-    db,
-    uid,
-    legacyConnectionId
-  );
+  const { docs } = await listBankConnectionDocs(db, uid);
   const doc = docs.find((candidate) => candidate.id === connectionId);
   if (!doc) {
     throw new HttpsError("not-found", "Connexió bancària no trobada.");

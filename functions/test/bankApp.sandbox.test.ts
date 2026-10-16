@@ -27,7 +27,6 @@ describe.skipIf(!appId || !pemPath)("sandbox real d'Enable Banking", () => {
   beforeAll(() => {
     pem = readFileSync(pemPath!, "utf8");
     process.env.BANK_APP_MASTER_KEYRING = testKeyring();
-    process.env.BANK_ALLOWED_GROUP_IDS = "";
   });
 
   beforeEach(async () => {

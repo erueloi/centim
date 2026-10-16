@@ -11,10 +11,6 @@ import 'package:centim/presentation/screens/settings/bank_sync_screen.dart';
 FirebaseFunctionsException _error(String code, {Object? details}) =>
     FirebaseFunctionsException(message: 'msg', code: code, details: details);
 
-final _phase0Blocked = _error(
-  'permission-denied',
-  details: {'reason': kBankNotEnabledReason},
-);
 final _noApp = _error('failed-precondition', details: {'reason': kNoBankAppReason});
 
 const _ownerNoApp = BankSetup(
@@ -27,9 +23,9 @@ const _ownerNoApp = BankSetup(
   isOwner: true,
 );
 
-BankSetup _configured({bool isOwner = false, String source = 'group'}) => BankSetup(
+BankSetup _configured({bool isOwner = false}) => BankSetup(
       configured: true,
-      source: source,
+      source: 'group',
       appIdShort: '6f374fe4…',
       env: 'production',
       appName: 'Cèntim Llar',
@@ -78,13 +74,13 @@ Future<void> _pumpScreen(WidgetTester tester, _FakeBankSyncService service) asyn
 
 void main() {
   group('motius d\'error', () {
-    test('el bloqueig de la fase 0 i el grup sense aplicació són "sense app"', () {
-      expect(isNoBankApp(_phase0Blocked), isTrue);
+    test('el grup sense aplicació es reconeix pel motiu', () {
       expect(isNoBankApp(_noApp), isTrue);
     });
 
-    test('un permission-denied sense motiu NO és cap d\'aquests (p. ex. 401 del banc)', () {
-      expect(isBankNotEnabled(_error('permission-denied')), isFalse);
+    test('un error sense aquest motiu NO és "sense app" (p. ex. 401 del banc)', () {
+      expect(isNoBankApp(_error('permission-denied')), isFalse);
+      expect(isNoBankApp(_error('failed-precondition')), isFalse);
       expect(isNoBankApp(_error('permission-denied', details: {'status': 403})), isFalse);
       expect(isNoBankApp(Exception('boom')), isFalse);
     });
@@ -119,8 +115,8 @@ void main() {
     expect(find.byTooltip('Copia'), findsNWidgets(4));
   });
 
-  testWidgets('functions antigues (bloqueig de la fase 0): avís sense botons', (tester) async {
-    await _pumpScreen(tester, _FakeBankSyncService(setupError: _phase0Blocked));
+  testWidgets('si el servidor respon "sense app", avís sense botons', (tester) async {
+    await _pumpScreen(tester, _FakeBankSyncService(setupError: _noApp));
     expect(find.text('Reintenta'), findsNothing);
     expect(find.byIcon(Icons.lock_clock_outlined), findsOneWidget);
   });
@@ -181,18 +177,6 @@ void main() {
     expect(find.text('Elimina'), findsOneWidget);
   });
 
-  testWidgets('aplicació compartida antiga: l\'owner pot configurar la del grup', (tester) async {
-    await _pumpScreen(
-      tester,
-      _FakeBankSyncService(
-        setup: _configured(isOwner: true, source: 'legacy'),
-        state: BankConnectionState(validUntil: null, connections: const [], accounts: const []),
-      ),
-    );
-    expect(find.textContaining('aplicació compartida antiga'), findsOneWidget);
-    expect(find.text('Configura l\'aplicació del grup'), findsOneWidget);
-  });
-
   testWidgets('una connexió d\'una altra aplicació diu "Cal reconnectar" i per què', (tester) async {
     await _pumpScreen(
       tester,
@@ -228,13 +212,11 @@ void main() {
   });
 
   test('el banner de caducitat no surt per a un grup sense aplicació', () async {
-    for (final error in [_noApp, _phase0Blocked]) {
-      final container = ProviderContainer(overrides: [
-        bankSyncServiceProvider.overrideWithValue(_FakeBankSyncService(listError: error)),
-      ]);
-      addTearDown(container.dispose);
-      expect(await container.read(bankConnectionStateProvider.future), isNull);
-    }
+    final container = ProviderContainer(overrides: [
+      bankSyncServiceProvider.overrideWithValue(_FakeBankSyncService(listError: _noApp)),
+    ]);
+    addTearDown(container.dispose);
+    expect(await container.read(bankConnectionStateProvider.future), isNull);
   });
 }
 

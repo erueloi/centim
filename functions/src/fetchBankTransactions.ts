@@ -15,15 +15,11 @@ import {
   maskIban,
   accountKeyOf,
 } from "./ebAccounts.js";
-import {
-  LEGACY_CONNECTION_ID,
-  listBankConnectionDocs,
-} from "./bankConnections.js";
+import { listBankConnectionDocs } from "./bankConnections.js";
 import {
   connectionReconnectState,
   credentialsFor,
   getAspsps,
-  legacyAppIdOrNull,
   requireBankAccess,
 } from "./bankApp.js";
 
@@ -168,9 +164,8 @@ export const fetchBankTransactions = onCall(
     const dateTo = request.data?.dateTo as string | undefined;
 
     const creds = credentialsFor(access);
-    const legacyAppId = legacyAppIdOrNull();
 
-    const { docs } = await listBankConnectionDocs(db, uid, LEGACY_CONNECTION_ID);
+    const { docs } = await listBankConnectionDocs(db, uid);
     const connected = docs.filter(
       (doc) => !!(doc.get("sessionId") as string | undefined)
     );
@@ -210,7 +205,7 @@ export const fetchBankTransactions = onCall(
 
       // Una connexió creada amb una altra aplicació (o d'un membre que va
       // sortir del grup) no es pot fer servir: cal reconnectar-la.
-      const reconnect = connectionReconnectState(snap.data(), creds.appId, legacyAppId);
+      const reconnect = connectionReconnectState(snap.data(), creds.appId);
       if (reconnect.needsReconnect) {
         throw new HttpsError(
           "failed-precondition",
@@ -239,10 +234,10 @@ export const fetchBankTransactions = onCall(
         | string[]
         | undefined;
       if (requiredPsuHeaders === undefined) {
-        const aspspName = (snap.get("aspspName") as string | undefined) ?? "CaixaBank";
+        const aspspName = (snap.get("aspspName") as string | undefined) ?? "";
         const aspspCountry = (snap.get("aspspCountry") as string | undefined) ?? "ES";
         try {
-          const catalog = await getAspsps(db, creds, aspspCountry);
+          const catalog = aspspName ? await getAspsps(db, creds, aspspCountry) : [];
           requiredPsuHeaders =
             catalog.find((a) => a.name.toLowerCase() === aspspName.toLowerCase())
               ?.requiredPsuHeaders ?? [];
